@@ -76,6 +76,11 @@ def generate_growth_plan(profile):
     - Month 5 should focus on projects and measurable achievements.
     - Month 6 should focus on completing goals and evaluating progress.
 
+    NEVER stop after MONTH 4 or MONTH 5.
+    NEVER skip or combine months.
+    NEVER repeat a month.
+    Do not provide a summary instead of MONTH 6.
+
     Make every month progressively build on the previous month.
 
     Ensure all goals are SMART:
@@ -94,24 +99,34 @@ def generate_growth_plan(profile):
     Before responding, verify that MONTH 1, MONTH 2, MONTH 3,
     MONTH 4, MONTH 5 and MONTH 6 are all included.
 
-    Return the complete six-month roadmap.
+    Make all six months progressively challenging.
+    Make goals SMART and realistic according to the user's available time.
+
+    IMPORTANT:
+    Your response is incomplete until MONTH 6 is fully written.
+    
     """
 
 
     response = client.chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[
-            {
-                "role": "system",
-                "content": "You are GrowthMate AI, a supportive and practical growth coach."
-            },
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        temperature=0.7
-    )
+    model=GROQ_MODEL,
+    messages=[
+        {
+            "role": "system",
+            "content": (
+                "You are GrowthMate AI. Generate exactly six complete "
+                "monthly sections, from MONTH 1 through MONTH 6. "
+                "Never stop before completing MONTH 6."
+            )
+        },
+        {
+            "role": "user",
+            "content": prompt
+        }
+    ],
+    temperature=0.3,
+    max_completion_tokens=12000
+)
 
     return response.choices[0].message.content
 
