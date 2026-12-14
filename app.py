@@ -3,33 +3,78 @@ import os
 import streamlit as st
 from dotenv import load_dotenv
 from groq import Groq
+import re
 
-# Load environment variables
+# Load local .env variables
 load_dotenv()
 
-# Configure the page
-st.set_page_config(
-    page_title="GrowthMate AI",
-    page_icon="🌱",
-    layout="wide"
-)
-
-# Get configuration from .env
+# Get credentials from local .env first
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-GROQ_MODEL = os.getenv("GROQ_MODEL")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+
+# Override with Streamlit Cloud secrets when available
+try:
+    GROQ_API_KEY = st.secrets["GROQ_API_KEY"]
+    GROQ_MODEL = st.secrets.get("GROQ_MODEL", GROQ_MODEL)
+except (FileNotFoundError, KeyError):
+    pass
+
+# Validate API key
+if not GROQ_API_KEY:
+    st.error("Groq API key is missing. Check your .env or Streamlit Secrets.")
+    st.stop()
 
 # Connect to Groq
-client = Groq(
-    api_key=GROQ_API_KEY
-)
+client = Groq(api_key=GROQ_API_KEY)
+
+
+
+
+def validate_growth_plan(plan):
+    """Check that all six months have meaningful content."""
+
+    sections = {}
+
+    for month in range(1, 7):
+        pattern = rf"(?im)^##\s*MONTH\s+{month}\s*$"
+        matches = list(re.finditer(pattern, plan))
+
+        if matches:
+            sections[month] = matches[0].end()
+
+    # All six headings must exist
+    if len(sections) != 6:
+        return False, "One or more monthly sections are missing."
+
+    # Extract and check the content of each month
+    for month in range(1, 7):
+        start = sections[month]
+
+        next_month = month + 1
+
+        if next_month <= 6:
+            end = sections[next_month] - len(
+                f"## MONTH {next_month}"
+            )
+        else:
+            end = len(plan)
+
+        content = plan[start:end].strip()
+
+        # Each month must contain meaningful content
+        if len(content) < 150:
+            return False, f"Month {month} has insufficient content."
+
+    return True, "Complete six-month roadmap."
 
 
 def generate_growth_plan(profile):
 
     prompt = f"""
-    You are GrowthMate AI, an expert personal and professional growth coach.
+    You are GrowthMate AI, an expert personal and professional
+    growth coach.
 
-    Create a COMPLETE SIX-MONTH growth roadmap for this user.
+    Generate a COMPLETE SIX-MONTH growth roadmap.
 
     USER PROFILE:
     Name: {profile['name']}
@@ -39,9 +84,11 @@ def generate_growth_plan(profile):
     Personal Interests: {profile['personal_interest']}
     Available Time Per Week: {profile['available_time']}
 
-    IMPORTANT: THE ROADMAP MUST CONTAIN EXACTLY SIX MONTHS.
+    STRICT REQUIREMENT:
 
-    You MUST generate all six sections using these exact headings:
+    You MUST generate EXACTLY SIX complete monthly sections.
+
+    Use these exact headings, each on a separate line:
 
     ## MONTH 1
     ## MONTH 2
@@ -50,168 +97,110 @@ def generate_growth_plan(profile):
     ## MONTH 5
     ## MONTH 6
 
-    Do not skip, combine, or shorten any month.
-    Do not finish the response before completing MONTH 6.
+    NEVER skip a month.
+    NEVER combine two months.
+    NEVER stop after Month 4 or Month 5.
 
     FOR EACH MONTH, INCLUDE:
 
     1. Monthly Theme
-    2. Professional Goals (2-3 goals)
-    3. Personal Development Goals (1-2 goals)
-    4. Action Items (specific tasks)
+    2. 2-3 Professional Goals
+    3. 1-2 Personal Development Goals
+    4. Specific Action Items
     5. Measurable Milestones
     6. Expected Outcomes
     7. Estimated Time Commitment
 
-    ROADMAP REQUIREMENTS:
+    ROADMAP PROGRESSION:
 
-    - Month 1 should establish the foundation.
-    - Month 2 should build fundamental skills and habits.
-    - Month 3 should focus on practical application.
-    - Month 4 should introduce more advanced development.
-    - Month 5 should focus on projects and measurable achievements.
-    - Month 6 should focus on completing goals and evaluating progress.
+    Month 1: Foundation and identifying skill gaps.
+    Month 2: Developing essential skills.
+    Month 3: Practical application.
+    Month 4: Advanced learning and improvement.
+    Month 5: Projects and measurable achievements.
+    Month 6: Completion, evaluation and next steps.
 
-    Make every month progressively build on the previous month.
-
-    Ensure all goals are SMART:
+    Make goals SMART:
     Specific, Measurable, Achievable, Relevant and Time-bound.
 
-    Consider the user's available time and experience.
-    Avoid unrealistic workloads.
+    Respect the user's available time.
+    Make each month realistic and progressively challenging.
 
     FORMATTING:
-    - Use clear headings and bullet points.
-    - Do not use Markdown tables.
-    - Keep explanations concise.
+    - Clear headings and subheadings.
+    - Use bullet points, NOT tables.
+    - Keep explanations practical.
     - Separate professional and personal goals.
+    - Give sufficient detail for every month.
 
-    FINAL VALIDATION:
-    Before responding, verify that MONTH 1, MONTH 2, MONTH 3,
-    MONTH 4, MONTH 5 and MONTH 6 are all included.
+    Before responding, verify that all six months are
+    complete and included.
 
-    Return the complete six-month roadmap.
+    Return the complete roadmap.
     """
 
+    for attempt in range(2):
 
-    response = client.chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[
-            {
-                "role": "system",
-                "content": "You are GrowthMate AI, a supportive and practical growth coach."
-            },
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        temperature=0.7
-    )
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are GrowthMate AI. "
+                        "You must follow all roadmap requirements. "
+                        "Never omit a requested month."
+                    )
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            temperature=0.4
+        )
 
-    return response.choices[0].message.content
+        growth_plan = response.choices[0].message.content or ""
 
+        is_valid, message = validate_growth_plan(growth_plan)
 
-# -------------------------------
-# APPLICATION INTERFACE
-# -------------------------------
+        if is_valid:
+            return growth_plan
 
-st.title("🌱 GrowthMate AI")
-st.subheader("Your Personal AI Growth Coach")
+        # If incomplete, ask Groq to regenerate the entire roadmap
+        prompt = f"""
+    Your previous response was incomplete.
 
-st.write(
-    "Build a personalized six-month roadmap "
-    "for your professional and personal growth."
-)
+    Validation issue: {message}
 
-st.divider()
+    Regenerate the ENTIRE six-month roadmap from the beginning.
 
-st.header("Let's get to know you")
+    You MUST include all these exact headings:
 
-with st.form("profile_form"):
+    ## MONTH 1
+    ## MONTH 2
+    ## MONTH 3
+    ## MONTH 4
+    ## MONTH 5
+    ## MONTH 6
 
-    name = st.text_input("Your name")
+    Every month must have:
+    - Monthly theme
+    - Professional goals
+    - Personal development goals
+    - Action items
+    - Measurable milestones
+    - Expected outcomes
+    - Estimated time commitment
 
-    role = st.text_input(
-        "What is your current job role?"
-    )
+    Do not return only the missing months.
+    Return the complete roadmap from Month 1 through Month 6.
 
-    experience = st.text_input(
-        "How many years of experience do you have?"
-    )
+    User profile:
+    {profile}
+    """
 
-    career_interest = st.text_area(
-        "What are your professional growth interests?",
-        placeholder="Example: AI testing, automation, leadership..."
-    )
-
-    personal_interest = st.text_area(
-        "What personal areas would you like to improve?",
-        placeholder="Example: Fitness, communication, time management..."
-    )
-
-    available_time = st.selectbox(
-        "How much time can you dedicate to growth per week?",
-        [
-            "1-2 hours",
-            "3-5 hours",
-            "6-8 hours",
-            "9-12 hours",
-            "More than 12 hours"
-        ]
-    )
-
-    submitted = st.form_submit_button(
-        "Generate My 6-Month Growth Plan",
-        use_container_width=True
-    )
-
-
-if submitted:
-
-    if not all([
-        name.strip(),
-        role.strip(),
-        experience.strip(),
-        career_interest.strip(),
-        personal_interest.strip()
-    ]):
-        st.warning("Please complete all profile fields.")
-
-    elif not os.getenv("GROQ_API_KEY"):
-        st.error("Groq API key not found. Please check your .env file.")
-
-    else:
-
-        profile = {
-            "name": name,
-            "role": role,
-            "experience": experience,
-            "career_interest": career_interest,
-            "personal_interest": personal_interest,
-            "available_time": available_time
-        }
-
-        try:
-            with st.spinner(
-                "GrowthMate AI is building your personalized roadmap..."
-            ):
-                growth_plan = generate_growth_plan(profile)
-
-            st.session_state["growth_plan"] = growth_plan
-            st.session_state["user_name"] = name
-
-        except Exception as error:
-            st.error(f"Something went wrong: {error}")
-
-
-# Display the generated roadmap
-if "growth_plan" in st.session_state:
-
-    st.divider()
-
-    st.header(
-        f"Your Growth Roadmap, {st.session_state['user_name']}! 🚀"
-    )
-
-    st.markdown(st.session_state["growth_plan"])
+        raise ValueError(
+            "GrowthMate AI could not generate a complete six-month "
+            "roadmap after two attempts. Please try generating again."
+        )
